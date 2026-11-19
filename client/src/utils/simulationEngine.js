@@ -1,4 +1,5 @@
 import { isConnectedToMachine } from "./connections.js";
+import { normalizeLocalPolicy, processLocalMachine } from "./localScheduling.js";
 import { SCHEDULER_REGISTRY } from "../schedulers/registry.js";
 import "../schedulers/FCFS.js";
 import "../schedulers/LC.js";
@@ -91,6 +92,7 @@ export class SimulationEngine {
         total_tasks: 0,
         energyConsumedJ: 0,
         queue: [],
+        localExecution: undefined,
       };
       if (!isBatteryPowered(normalized)) return normalized;
       const capacity = batteryCapacityJ(normalized);
@@ -440,6 +442,11 @@ export class SimulationEngine {
     this.schedulerContexts.forEach((context) =>
       context.scheduler.processMachines(),
     );
+    for (const machine of this.machines) {
+      if (normalizeLocalPolicy(machine.localSchedulingPolicy) !== "FCFS") {
+        processLocalMachine(machine, this.currentTime, (task) => this.getSchedulerContext(task).scheduler);
+      }
+    }
     this.syncMachineStats();
     this.failImpossibleFutureTasks();
     return this.getSnapshot();

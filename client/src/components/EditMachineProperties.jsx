@@ -1,4 +1,5 @@
 import NumberInput from "./NumberInput";
+import { LOCAL_POLICY_OPTIONS, normalizeLocalPolicy, normalizeLocalInterval } from "../utils/localScheduling";
 import React, { useState, useEffect } from "react";
 import { useGlobalState } from "../context/GlobalStates";
 import { MACHINE_ICON_MAP } from "../utils/machineIcons";
@@ -48,6 +49,8 @@ const EditMachineProperties = ({
       batteryCapacityJ: selectedMachine.batteryCapacityJ ?? 100,
       processingEnergyPerKbJ: machineProcessingEnergyRateJPerKb(selectedMachine),
       replicas: selectedMachine.replicas || 1,
+      localSchedulingPolicy: normalizeLocalPolicy(selectedMachine.localSchedulingPolicy),
+      localTimeSliceSeconds: normalizeLocalInterval(selectedMachine.localTimeSliceSeconds),
       price: selectedMachine.price || 0,
       cost: selectedMachine.cost || 0,
       utilization_time: selectedMachine.utilization_time || 0,
@@ -125,6 +128,8 @@ const EditMachineProperties = ({
       const updatedMachine = {
         ...selectedMachine,
         ...editedMachine,
+        localSchedulingPolicy: normalizeLocalPolicy(editedMachine.localSchedulingPolicy),
+        localTimeSliceSeconds: normalizeLocalInterval(editedMachine.localTimeSliceSeconds),
         batteryCapacityJ: nonNegativeNumberValue(
           editedMachine.batteryCapacityJ,
         ),
@@ -179,6 +184,8 @@ const EditMachineProperties = ({
       batteryCapacityJ: selectedMachine.batteryCapacityJ ?? 100,
       processingEnergyPerKbJ: machineProcessingEnergyRateJPerKb(selectedMachine),
       replicas: selectedMachine.replicas || 1,
+      localSchedulingPolicy: normalizeLocalPolicy(selectedMachine.localSchedulingPolicy),
+      localTimeSliceSeconds: normalizeLocalInterval(selectedMachine.localTimeSliceSeconds),
       price: selectedMachine.price || 0,
       cost: selectedMachine.cost || 0,
       utilization_time: selectedMachine.utilization_time || 0,
@@ -205,6 +212,37 @@ const EditMachineProperties = ({
         </h3>
 
         <PresetPicker />
+
+        <div className="border-b pb-4 space-y-2">
+          <label htmlFor="machine-local-policy" className="block text-sm font-semibold text-gray-700">
+            Local Scheduling Policy
+          </label>
+          <select
+            id="machine-local-policy"
+            value={editedMachine.localSchedulingPolicy}
+            onChange={(event) => handleChange("localSchedulingPolicy", event.target.value)}
+            className="w-full border px-3 py-2 text-sm rounded"
+          >
+            {LOCAL_POLICY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+          <p className="text-xs text-gray-600">This machine chooses its next task from its own queue of assigned tasks using this policy. The load balancer controls which tasks are assigned to the machine. Each machine executes one task at a time.</p>
+          <p className="text-xs text-gray-600">{LOCAL_POLICY_OPTIONS.find((option) => option.value === editedMachine.localSchedulingPolicy)?.description}</p>
+          {editedMachine.localSchedulingPolicy === "RR" && (
+            <div>
+              <label htmlFor="machine-local-interval" className="block text-sm font-semibold text-gray-700 mb-1">
+                Time Slice (s)
+              </label>
+              <NumberInput
+                id="machine-local-interval"
+                min="0.01" max="60" step="0.01"
+                value={editedMachine.localTimeSliceSeconds}
+                onChange={(event) => handleChange("localTimeSliceSeconds", event.target.value)}
+                className="w-full border px-3 py-2 text-sm rounded"
+              />
+              <p className="mt-1 text-xs text-gray-500">0.01–60 seconds. Default: 0.1 s per turn. Switching tasks has no simulated overhead.</p>
+            </div>
+          )}
+        </div>
 
         <div>
           <label className="block text-sm font-semibold text-gray-700 mb-1">
@@ -440,6 +478,14 @@ const EditMachineProperties = ({
       </div>
 
       <div className="space-y-2">
+        <div>
+          <label className="block text-sm font-semibold text-gray-700 mb-1">Local Scheduling Policy</label>
+          <div className="w-full border px-3 py-2 text-sm rounded bg-gray-100">
+            {LOCAL_POLICY_OPTIONS.find((option) => option.value === normalizeLocalPolicy(selectedMachine.localSchedulingPolicy))?.label}
+          </div>
+          <p className="mt-1 text-xs text-gray-500">{LOCAL_POLICY_OPTIONS.find((option) => option.value === normalizeLocalPolicy(selectedMachine.localSchedulingPolicy))?.description}</p>
+          {normalizeLocalPolicy(selectedMachine.localSchedulingPolicy) === "RR" && <p className="mt-1 text-xs text-gray-600">Time slice: {normalizeLocalInterval(selectedMachine.localTimeSliceSeconds)} s</p>}
+        </div>
         <div>
           <label className="block text-sm font-semibold text-gray-700 mb-1">
             Name

@@ -1125,6 +1125,8 @@ const SimDashboard = () => {
           batteryCapacityJ: Math.max(0, Number(m.batteryCapacityJ) || 0),
           processingEnergyPerKbJ: machineProcessingEnergyRateJPerKb(m),
           replicas: Number(m.replicas) || 1,
+          localSchedulingPolicy: m.localSchedulingPolicy || "FCFS",
+          localTimeSliceSeconds: m.localTimeSliceSeconds ?? 0.1,
           price: Number(m.price) || 0,
           cost: Number(m.cost) || 0,
         })),

@@ -8,6 +8,8 @@ export const getMachineSelection = (machine) => ({
   power: machine.power,
   idle_power: machine.idle_power,
   replicas: machine.replicas,
+  localSchedulingPolicy: machine.localSchedulingPolicy,
+  localTimeSliceSeconds: machine.localTimeSliceSeconds,
   price: machine.price,
   cost: machine.cost,
   utilization_time: machine.utilization_time || 0,

@@ -18,6 +18,7 @@ import {
   normalizeMachineQueueLimits,
   normalizeSchedulingMode,
 } from "../utils/scheduling.js";
+import { normalizeLocalPolicy } from "../utils/localScheduling.js";
 
 export class BaseScheduler {
   constructor({ machines, iot, enqueue, dequeue, isNeighbors, config }) {
@@ -270,8 +271,12 @@ export class BaseScheduler {
     }
 
     // Assign execution metadata
-    task.start_time = currentQueueSize === 0 ? Number(this.getTime().toFixed(3)) : null;
+    const localPolicy = normalizeLocalPolicy(machine.localSchedulingPolicy);
+    task.start_time = localPolicy === "FCFS" && currentQueueSize === 0 ? Number(this.getTime().toFixed(3)) : null;
     task.assigned_machine = machine.name;
+    task.estimated_execution_time = getMachineEetMean(machine, iotSrc.id, task.task_type);
+    task.executed_time = 0;
+    if (localPolicy !== "FCFS") task.status = "QUEUED";
 
     task.execution_time = sampleExecutionTime(
       getMachineEetMean(machine, iotSrc.id, task.task_type),
@@ -314,6 +319,7 @@ export class BaseScheduler {
     this.expireWaitingTasks();
 
     for (let m of this.machines) {
+      if (normalizeLocalPolicy(m.localSchedulingPolicy) !== "FCFS") continue;
       if (!m.queue?.length) continue;
 
       let task = m.queue[0];

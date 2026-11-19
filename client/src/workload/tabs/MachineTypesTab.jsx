@@ -43,6 +43,8 @@ export function generateMachineConfig(mechs, taskTypes) {
       power: Number(m.power),
       idle_power: Number(m.idlePower),
       replicas: Number(m.replicas),
+      localSchedulingPolicy: m.localSchedulingPolicy || "FCFS",
+      localTimeSliceSeconds: m.localTimeSliceSeconds ?? 0.1,
       price: Number(m.price), // NEW PRICE
       cost: Number(m.cost), // NEW COST
     })),
