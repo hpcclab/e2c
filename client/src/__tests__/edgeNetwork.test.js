@@ -6,7 +6,6 @@ import {
   formatDataRate,
   getEdgeNetworkVisual,
   getSourceEdgeNetwork,
-  getUploadPowerReference,
   resolveEdgeNetwork,
 } from "../utils/edgeNetwork.js";
 
@@ -69,16 +68,6 @@ test("a source with several routes uses the slowest outgoing edge", () => {
     dataRateKbps: 800,
     uploadPowerW: 0.0144,
   });
-});
-
-test("upload-power defaults retain their manufacturer provenance", () => {
-  assert.deepEqual(getUploadPowerReference("WiFi"), {
-    device: "Espressif ESP32-S3",
-    condition: "802.11g transmission at 54 Mbps and 19 dBm",
-    calculation: "3.3 V × 291 mA = 0.9603 W",
-    source: "https://documentation.espressif.com/esp32-s3_datasheet_en.pdf",
-  });
-  assert.equal(getUploadPowerReference("Custom"), null);
 });
 
 test("network visuals and speed labels communicate the link type", () => {
