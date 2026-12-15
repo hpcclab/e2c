@@ -9,6 +9,7 @@ import { calculateTravelTime } from "./networkDelay.js";
 import { createRandomGenerator } from "./randomSeed.js";
 import { sampleGenerationTimes } from "./workloadGeneration.js";
 import { SimulationEngine } from "./simulationEngine.js";
+import { getSelectedJavaScriptPolicies } from "./policyRecipes.js";
 import {
   SCHEDULING_MODES,
   normalizeBatchIntervalSeconds,
@@ -173,6 +174,7 @@ function calculateQueueAwareSuggestion({
   edges,
   nodes,
   policyAlias,
+  policyRecipes,
   simulationSeed,
   schedulingMode,
   batchIntervalSeconds,
@@ -194,6 +196,7 @@ function calculateQueueAwareSuggestion({
   const simulatedMachines = conservativeMachines(machines, allSources);
   const engine = new SimulationEngine({
     policyAlias,
+    policyRecipes,
     deadlinePolicy: "continue",
     machines: simulatedMachines,
     iot: allSources.map((candidate) => ({
@@ -384,6 +387,7 @@ export function calculateSuggestedSlack({
   edges = [],
   nodes = [],
   policyAlias = "FCFS",
+  policyRecipes = [],
   simulationSeed = "",
   schedulingMode = SCHEDULING_MODES.IMMEDIATE,
   batchIntervalSeconds,
@@ -405,6 +409,8 @@ export function calculateSuggestedSlack({
   // Older/imported sources may not contain generation settings. Preserve the
   // useful isolated-task estimate until a workload has been configured.
   if (!taskCount(source)) return isolated;
+  // Automatic estimates must not execute code stored in a scenario.
+  if (getSelectedJavaScriptPolicies(policyAlias, nodes, policyRecipes).length) return isolated;
 
   return (
     calculateQueueAwareSuggestion({
@@ -414,6 +420,7 @@ export function calculateSuggestedSlack({
       edges,
       nodes,
       policyAlias,
+      policyRecipes,
       simulationSeed,
       schedulingMode,
       batchIntervalSeconds,

@@ -137,6 +137,7 @@ export const GlobalProvider = ({ children }) => {
   const [simTotal, setSimTotal] = useState(Infinity);
   const schedulerRef = useRef(null);
   const [policyAlias, setPolicyAlias] = useState("FCFS");
+  const [policyRecipes, setPolicyRecipes] = useState([]);
   const [deadlinePolicy, setDeadlinePolicy] = useState("drop");
   const [schedulingMode, setSchedulingMode] = useState("immediate");
   const [batchIntervalSeconds, setBatchIntervalSeconds] = useState(
@@ -537,15 +538,49 @@ export const GlobalProvider = ({ children }) => {
   const simCurrentRef = useRef(0);
   const totalSimTimeRef = useRef(Infinity);
   const simulationWorkerRef = useRef(null);
+  const visibleJavaScriptRunRef = useRef(false);
   const backgroundSimulationWorkersRef = useRef(new Set());
   const simulationBatchIdRef = useRef(0);
   const visibleBatchRunRef = useRef(null);
   const [simulationWorkerError, setSimulationWorkerError] = useState("");
 
+  const terminateSimulationWorker = useCallback(() => {
+    const worker = simulationWorkerRef.current;
+    simulationWorkerRef.current = null;
+    visibleJavaScriptRunRef.current = false;
+    worker?.terminate();
+  }, []);
+
+  const finishVisibleSimulation = useCallback(() => {
+    if (visibleJavaScriptRunRef.current) terminateSimulationWorker();
+    setIsRunning(false);
+    setIsPaused(false);
+  }, [terminateSimulationWorker]);
+
+  const handleSimulationWorkerFailure = useCallback((message) => {
+    const error = message || "The visible simulation worker failed.";
+    setSimulationWorkerError(error);
+    finishVisibleSimulation();
+    const visibleRun = visibleBatchRunRef.current;
+    if (visibleRun && simulationBatchIdRef.current === visibleRun.batchId) {
+      setBatchRunResults((current) =>
+        current.map((entry) =>
+          entry.runNumber === visibleRun.runNumber
+            ? { ...entry, status: "error", error }
+            : entry,
+        ),
+      );
+    }
+    visibleBatchRunRef.current = null;
+  }, [finishVisibleSimulation]);
+
   const handleSimulationWorkerMessage = useCallback(({ data }) => {
     if (data?.type === "STOPPED") {
-      setIsRunning(false);
-      setIsPaused(false);
+      finishVisibleSimulation();
+      return;
+    }
+    if (data?.type === "ERROR") {
+      handleSimulationWorkerFailure(data.message);
       return;
     }
 
@@ -592,8 +627,7 @@ export const GlobalProvider = ({ children }) => {
         );
         visibleBatchRunRef.current = null;
       }
-      setIsRunning(false);
-      setIsPaused(false);
+      finishVisibleSimulation();
     } else if (data.type === "PAUSED") {
       setIsRunning(true);
       setIsPaused(true);
@@ -601,7 +635,7 @@ export const GlobalProvider = ({ children }) => {
       setIsRunning(true);
       setIsPaused(false);
     }
-  }, []);
+  }, [finishVisibleSimulation, handleSimulationWorkerFailure]);
 
   const ensureSimulationWorker = useCallback(() => {
     if (simulationWorkerRef.current) return simulationWorkerRef.current;
@@ -614,58 +648,44 @@ export const GlobalProvider = ({ children }) => {
       new URL("../workers/simulationWorker.js", import.meta.url),
       { type: "module" },
     );
-    worker.onmessage = handleSimulationWorkerMessage;
+    worker.onmessage = (event) => {
+      if (simulationWorkerRef.current === worker) handleSimulationWorkerMessage(event);
+    };
     worker.onerror = (event) => {
+      if (simulationWorkerRef.current !== worker) return;
       console.error("Simulation worker failed:", event);
-      setSimulationWorkerError(
-        event.message || "The background simulation worker failed.",
-      );
-      setIsRunning(false);
-      setIsPaused(false);
-      const visibleRun = visibleBatchRunRef.current;
-      if (visibleRun) {
-        setBatchRunResults((current) =>
-          current.map((entry) =>
-            entry.runNumber === visibleRun.runNumber
-              ? {
-                  ...entry,
-                  status: "error",
-                  error: event.message || "The visible run failed.",
-                }
-              : entry,
-          ),
-        );
-        visibleBatchRunRef.current = null;
-      }
+      handleSimulationWorkerFailure(event.message);
     };
     simulationWorkerRef.current = worker;
     setSimulationWorkerError("");
     return worker;
-  }, [handleSimulationWorkerMessage]);
+  }, [handleSimulationWorkerFailure, handleSimulationWorkerMessage]);
 
   useEffect(() => {
     ensureSimulationWorker();
     return () => {
-      simulationWorkerRef.current?.terminate();
-      simulationWorkerRef.current = null;
+      terminateSimulationWorker();
       backgroundSimulationWorkersRef.current.forEach((worker) =>
         worker.terminate(),
       );
       backgroundSimulationWorkersRef.current.clear();
     };
-  }, [ensureSimulationWorker]);
+  }, [ensureSimulationWorker, terminateSimulationWorker]);
 
   const startSimulationWorker = useCallback(
     (payload) => {
+      const usesJavaScript = payload.allowJavaScriptPolicies === true;
+      if (usesJavaScript || visibleJavaScriptRunRef.current) terminateSimulationWorker();
       const worker = ensureSimulationWorker();
       if (!worker) return false;
+      visibleJavaScriptRunRef.current = usesJavaScript;
       setSimulationWorkerError("");
       setIsRunning(true);
       setIsPaused(false);
       worker.postMessage({ type: "START", payload });
       return true;
     },
-    [ensureSimulationWorker],
+    [ensureSimulationWorker, terminateSimulationWorker],
   );
 
   const stopBackgroundSimulationWorkers = useCallback(() => {
@@ -792,9 +812,10 @@ export const GlobalProvider = ({ children }) => {
   }, []);
 
   const stopSimulationWorker = useCallback(() => {
-    simulationWorkerRef.current?.postMessage({ type: "STOP" });
+    if (visibleJavaScriptRunRef.current) finishVisibleSimulation();
+    else simulationWorkerRef.current?.postMessage({ type: "STOP" });
     stopBackgroundSimulationWorkers();
-  }, [stopBackgroundSimulationWorkers]);
+  }, [finishVisibleSimulation, stopBackgroundSimulationWorkers]);
 
   // End Define States
 
@@ -902,6 +923,8 @@ export const GlobalProvider = ({ children }) => {
     schedulerRef,
     policyAlias,
     setPolicyAlias,
+    policyRecipes,
+    setPolicyRecipes,
     deadlinePolicy,
     setDeadlinePolicy,
     schedulingMode,

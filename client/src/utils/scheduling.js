@@ -1,3 +1,5 @@
+import { isRecipePolicyId } from "./policyRecipes.js";
+
 export const SCHEDULING_MODES = Object.freeze({
   IMMEDIATE: "immediate",
   PERIODIC_BATCH: "batch",
@@ -34,13 +36,26 @@ export const normalizeSchedulingMode = (value) =>
     ? SCHEDULING_MODES.PERIODIC_BATCH
     : SCHEDULING_MODES.IMMEDIATE;
 
-export const getSchedulingPolicyOptions = (mode) =>
-  normalizeSchedulingMode(mode) === SCHEDULING_MODES.PERIODIC_BATCH
-    ? BATCH_POLICY_OPTIONS
-    : IMMEDIATE_POLICY_OPTIONS;
+export const getSchedulingPolicyOptions = (mode, policyRecipes = []) => {
+  if (normalizeSchedulingMode(mode) === SCHEDULING_MODES.PERIODIC_BATCH) {
+    return BATCH_POLICY_OPTIONS;
+  }
+  return [
+    ...IMMEDIATE_POLICY_OPTIONS,
+    ...policyRecipes.map(({ id, name }) => ({
+      alias: id,
+      name,
+    })),
+  ];
+};
 
-export const normalizeSchedulingPolicyAlias = (alias, mode) => {
-  const options = getSchedulingPolicyOptions(mode);
+export const normalizeSchedulingPolicyAlias = (alias, mode, policyRecipes = []) => {
+  // Preserve a missing custom reference so execution can explain the missing
+  // definition. An explicit mode change still selects a compatible built-in.
+  if (normalizeSchedulingMode(mode) === SCHEDULING_MODES.IMMEDIATE && isRecipePolicyId(alias)) {
+    return alias;
+  }
+  const options = getSchedulingPolicyOptions(mode, policyRecipes);
   return options.some((option) => option.alias === alias)
     ? alias
     : options[0].alias;

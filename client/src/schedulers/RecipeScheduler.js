@@ -1,0 +1,125 @@
+import { BaseScheduler } from "./BaseScheduler.js";
+import { getMachineEetMean } from "../utils/executionTime.js";
+import { machineTaskEnergyJ } from "../utils/energy.js";
+import { compileJavaScriptPolicy } from "../utils/javascriptPolicy.js";
+import { buildPolicyRuleMetrics } from "../utils/policyRuleMetrics.js";
+import { compilePolicyRules } from "../utils/policyRules.js";
+import { RULE_VARIABLES } from "../utils/policyRuleVariables.js";
+import { rankRecipeMachines } from "../utils/policyRecipes.js";
+
+const taskMetrics = RULE_VARIABLES
+  .filter(({ group }) => group === "Task" || group === "Source upload")
+  .map(({ name }) => name);
+
+export class RecipeScheduler extends BaseScheduler {
+  constructor(options) {
+    super(options);
+    this.recipe = options.config.policyRecipe;
+    this.name = this.recipe.name;
+    this.evaluateRules = this.recipe.machineRanking === "rules"
+      ? compilePolicyRules(this.recipe.ruleSource)
+      : null;
+    this.chooseMachine = null;
+    if (this.recipe.machineRanking === "javascript") {
+      try {
+        this.chooseMachine = compileJavaScriptPolicy(this.recipe.javascriptSource)();
+        if (typeof this.chooseMachine !== "function") {
+          throw new Error("chooseMachine must be a function.");
+        }
+      } catch (error) {
+        throw new Error(`JavaScript policy "${this.recipe.name}": ${String(error?.message ?? error)}`);
+      }
+    }
+  }
+
+  metricsFor(machine, task, sourceId) {
+    return buildPolicyRuleMetrics({
+      task,
+      machine,
+      sourceId,
+      now: this.getTime(),
+      queueLimit: this.getMachineQueueLimit(machine.id),
+    });
+  }
+
+  selectJavaScriptMachine(machines, task, sourceId) {
+    const candidates = Object.freeze(machines.map((machine) => {
+      const metrics = this.metricsFor(machine, task, sourceId);
+      return Object.freeze({
+        ...metrics,
+        id: metrics.machine_id,
+        name: metrics.machine_name,
+        queueLength: metrics.queue_length,
+      });
+    }));
+    const first = candidates[0];
+    const taskSnapshot = Object.freeze({
+      ...Object.fromEntries(taskMetrics.map((key) => [key, first[key]])),
+      id: first.task_id,
+    });
+    try {
+      const chooseMachine = this.chooseMachine;
+      const id = chooseMachine(Object.freeze({ task: taskSnapshot, machines: candidates }));
+      if (id === null) return null;
+      const index = candidates.findIndex((candidate) => candidate.id === id);
+      if (index < 0) throw new Error("Return an eligible machine's ID or null to wait.");
+      return machines[index];
+    } catch (error) {
+      throw new Error(`JavaScript policy "${this.recipe.name}": ${String(error?.message ?? error)}`);
+    }
+  }
+
+  selectRuleMachine(machines, task, sourceId) {
+    let bestMachine;
+    let bestPriority = Infinity;
+    let bestScore = Infinity;
+
+    for (const machine of machines) {
+      const { priority, score } = this.evaluateRules(this.metricsFor(machine, task, sourceId));
+      if (!Number.isFinite(score)) continue;
+      if (priority < bestPriority || (priority === bestPriority && score < bestScore)) {
+        bestMachine = machine;
+        bestPriority = priority;
+        bestScore = score;
+      }
+    }
+    // With no comparable scores, use the existing machine order.
+    return bestMachine ?? machines[0];
+  }
+
+  selectPresetMachine(machines, task, sourceId) {
+    const candidates = machines.map((machine) => ({
+      id: machine.id,
+      queueLength: machine.queue?.length || 0,
+      expectedExecutionTime: getMachineEetMean(machine, sourceId, task.task_type),
+      processingEnergyJ: machineTaskEnergyJ(machine, task),
+    }));
+    const selected = rankRecipeMachines(candidates, this.recipe.machineRanking)[0];
+    return machines.find((machine) => machine.id === selected?.id);
+  }
+
+  schedule() {
+    if (!this.unmappedTask.length) {
+      const nextTask = this.batchQueue[0];
+      if (!nextTask || nextTask.arrival_time > this.getTime()) return null;
+      this.choose();
+    }
+
+    // Retain the selected task while it waits, matching FCFS ordering.
+    const task = this.unmappedTask[this.unmappedTask.length - 1];
+    const sourceId = this.getTaskSource(task)?.id;
+    const eligibleMachines = this.getEligibleMachines(task).filter(
+      (machine) =>
+        (machine.queue?.length || 0) < this.getMachineQueueLimit(machine.id),
+    );
+    if (!eligibleMachines.length) return null;
+    let machine;
+    if (this.chooseMachine) machine = this.selectJavaScriptMachine(eligibleMachines, task, sourceId);
+    else if (this.evaluateRules) machine = this.selectRuleMachine(eligibleMachines, task, sourceId);
+    else machine = this.selectPresetMachine(eligibleMachines, task, sourceId);
+    if (!machine) return null;
+    const mappedBefore = this.stats.mapped.length;
+    this.map(machine);
+    return this.stats.mapped.length > mappedBefore ? machine : null;
+  }
+}

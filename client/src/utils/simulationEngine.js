@@ -1,6 +1,7 @@
 import { isConnectedToMachine } from "./connections.js";
 import { normalizeLocalPolicy, processLocalMachine } from "./localScheduling.js";
 import { SCHEDULER_REGISTRY } from "../schedulers/registry.js";
+import { RecipeScheduler } from "../schedulers/RecipeScheduler.js";
 import "../schedulers/FCFS.js";
 import "../schedulers/LC.js";
 import "../schedulers/RAND.js";
@@ -21,6 +22,7 @@ import {
   sourceTaskEnergyJ,
 } from "./energy.js";
 import { createRandomGenerator } from "./randomSeed.js";
+import { isRecipePolicyId, validatePolicyRecipes } from "./policyRecipes.js";
 import {
   SCHEDULING_MODES,
   normalizeBatchIntervalSeconds,
@@ -54,10 +56,17 @@ export class SimulationEngine {
     simulationSeed = "",
     schedulingMode = SCHEDULING_MODES.IMMEDIATE,
     batchIntervalSeconds,
+    policyRecipes = [],
+    allowJavaScriptPolicies = false,
   }) {
     this.currentTime = 0;
+    this.allowJavaScriptPolicies = allowJavaScriptPolicies;
+    this.policyRecipes = validatePolicyRecipes(policyRecipes);
+    this.policyRecipesById = new Map(
+      this.policyRecipes.map((recipe) => [recipe.id, recipe]),
+    );
     this.schedulingMode = normalizeSchedulingMode(schedulingMode);
-    this.policyAlias = normalizeSchedulingPolicyAlias(
+    this.policyAlias = this.resolvePolicyAlias(
       policyAlias,
       this.schedulingMode,
     );
@@ -163,6 +172,19 @@ export class SimulationEngine {
     this.failImpossibleFutureTasks();
   }
 
+  resolvePolicyAlias(alias, mode) {
+    if (!isRecipePolicyId(alias)) {
+      return normalizeSchedulingPolicyAlias(alias, mode);
+    }
+    if (mode !== SCHEDULING_MODES.IMMEDIATE) {
+      throw new Error(`Custom policy ${alias} supports immediate scheduling only.`);
+    }
+    if (!this.policyRecipesById.has(alias)) {
+      throw new Error(`Custom policy ${alias} is missing. Restore it before running the simulation.`);
+    }
+    return alias;
+  }
+
   createSchedulerContext({
     id,
     policyAlias,
@@ -174,11 +196,17 @@ export class SimulationEngine {
     random,
   }) {
     const normalizedMode = normalizeSchedulingMode(schedulingMode);
-    const normalizedPolicy = normalizeSchedulingPolicyAlias(
+    const normalizedPolicy = this.resolvePolicyAlias(
       policyAlias,
       normalizedMode,
     );
-    const SchedulerClass = SCHEDULER_REGISTRY[normalizedPolicy];
+    const policyRecipe = this.policyRecipesById.get(normalizedPolicy);
+    if (policyRecipe?.machineRanking === "javascript" && !this.allowJavaScriptPolicies) {
+      throw new Error(`JavaScript policy "${policyRecipe.name}" requires an explicit simulation run.`);
+    }
+    const SchedulerClass = policyRecipe
+      ? RecipeScheduler
+      : SCHEDULER_REGISTRY[normalizedPolicy];
     if (!SchedulerClass) throw new Error(`Unknown scheduler: ${normalizedPolicy}`);
     const interval = normalizeBatchIntervalSeconds(batchIntervalSeconds);
     const normalizedMachineQueueLimits =
@@ -210,6 +238,7 @@ export class SimulationEngine {
         random,
         schedulingMode: normalizedMode,
         schedulerId: id,
+        policyRecipe,
         machineQueueLimits: normalizedMachineQueueLimits,
         maxQueueSize:
           normalizedMode === SCHEDULING_MODES.PERIODIC_BATCH

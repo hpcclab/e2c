@@ -1,0 +1,179 @@
+{
+  "description": "Four image-analysis tasks arrive together. The camera sends them to a load balancer with two eligible CPUs. Import a JavaScript policy to choose a machine for each task.",
+  "nodes": [
+    {
+      "id": "LBNode_0",
+      "type": "LBNode",
+      "position": {
+        "x": 240,
+        "y": 160
+      },
+      "data": {
+        "name": "Demo Balancer",
+        "policyAlias": "FCFS",
+        "schedulingMode": "immediate",
+        "deadlinePolicy": "drop"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-nd_101-LBNode_0",
+      "source": "nd_101",
+      "target": "LBNode_0",
+      "type": "packet",
+      "data": {
+        "properties": {
+          "networkType": "WiFi",
+          "dataRateKbps": 54000,
+          "uploadPowerW": 0.9603
+        }
+      }
+    },
+    {
+      "id": "e-LBNode_0-201",
+      "source": "LBNode_0",
+      "target": "201",
+      "type": "packet",
+      "data": {
+        "properties": {
+          "networkType": "WiFi",
+          "dataRateKbps": 54000,
+          "uploadPowerW": 0.9603
+        }
+      }
+    },
+    {
+      "id": "e-LBNode_0-202",
+      "source": "LBNode_0",
+      "target": "202",
+      "type": "packet",
+      "data": {
+        "properties": {
+          "networkType": "WiFi",
+          "dataRateKbps": 54000,
+          "uploadPowerW": 0.9603
+        }
+      }
+    }
+  ],
+  "machines": [
+    {
+      "id": 201,
+      "name": "Standard CPU",
+      "icon": "MdComputer",
+      "queue": [],
+      "position": {
+        "x": 440,
+        "y": 77
+      },
+      "replicas": 1,
+      "power": 20,
+      "idle_power": 2,
+      "energySource": "Grid-Powered",
+      "processingEnergyPerKbJ": 0.002,
+      "price": 0,
+      "cost": 0,
+      "localSchedulingPolicy": "FCFS",
+      "localTimeSliceSeconds": 0.1,
+      "eet": {
+        "Image analysis": 1.2
+      },
+      "eetStdDev": {
+        "Image analysis": 0
+      }
+    },
+    {
+      "id": 202,
+      "name": "Fast CPU",
+      "icon": "MdComputer",
+      "queue": [],
+      "position": {
+        "x": 440,
+        "y": 247
+      },
+      "replicas": 1,
+      "power": 20,
+      "idle_power": 2,
+      "energySource": "Grid-Powered",
+      "processingEnergyPerKbJ": 0.005,
+      "price": 0,
+      "cost": 0,
+      "localSchedulingPolicy": "FCFS",
+      "localTimeSliceSeconds": 0.1,
+      "eet": {
+        "Image analysis": 0.3
+      },
+      "eetStdDev": {
+        "Image analysis": 0
+      }
+    }
+  ],
+  "iot": [
+    {
+      "id": 101,
+      "name": "Camera",
+      "icon": "MdVideocam",
+      "queue": [],
+      "position": {
+        "x": 36,
+        "y": 150
+      },
+      "properties": {
+        "task_type": "Image analysis",
+        "dataInput": "binary",
+        "meanSize": 64,
+        "dataSizeStdDev": 0,
+        "connectivity": "WiFi",
+        "dataRateKbps": 54000,
+        "urgency": "BestEffort",
+        "slack": 10,
+        "slackLocked": true,
+        "distribution": "uniform",
+        "deviceRole": "sensor",
+        "energySource": "Grid-Powered",
+        "generationEnergyPerKbJ": 0.002,
+        "taskColor": "Sky",
+        "user": false,
+        "numTasks": 4,
+        "startTime": 0.2,
+        "endTime": 0.2
+      }
+    }
+  ],
+  "taskTypes": [
+    {
+      "srcID": 101,
+      "name": "Image analysis",
+      "dataInput": "binary",
+      "meanSize": 64,
+      "dataSizeStdDev": 0,
+      "connectivity": "WiFi",
+      "dataRateKbps": 54000,
+      "urgency": "BestEffort",
+      "slack": 10,
+      "numTasks": 4,
+      "startTime": 0.2,
+      "endTime": 0.2
+    }
+  ],
+  "scenarioRows": [
+    {
+      "srcID": 101,
+      "taskType": "Image analysis",
+      "distribution": "uniform",
+      "numTasks": 4,
+      "startTime": 0.2,
+      "endTime": 0.2
+    }
+  ],
+  "machineConfig": [],
+  "policyAlias": "FCFS",
+  "deadlinePolicy": "drop",
+  "simulationSeed": "javascript-fcfs-demo",
+  "simulationRunCount": 1,
+  "simulationSeeds": [
+    "javascript-fcfs-demo"
+  ],
+  "policyRecipes": []
+}

@@ -15,6 +15,8 @@ import {
 import "../assets/saveload.css";
 import { colorMemory } from "./Task";
 import { sourceTaskColorKey } from "../utils/taskColors";
+import { isRecipePolicyId, validatePolicyRecipes } from "../utils/policyRecipes";
+import { SCHEDULING_MODES } from "../utils/scheduling";
 
 const TASK_COLOR_NAME_TO_INDEX = {
   Slate: 0,
@@ -26,6 +28,23 @@ const TASK_COLOR_NAME_TO_INDEX = {
   Amber: 6,
   Fuchsia: 7,
 };
+
+function loadPolicyRecipes(data) {
+  const recipes = validatePolicyRecipes(data.policyRecipes);
+  const recipeIds = new Set(recipes.map(({ id }) => id));
+  for (const node of data.nodes ?? []) {
+    const alias = node.data?.policyAlias;
+    if (node.type !== "LBNode" || !isRecipePolicyId(alias)) continue;
+    const name = node.data?.name || "Load balancer";
+    if (!recipeIds.has(alias)) {
+      throw new Error(`${name} references a missing custom policy.`);
+    }
+    if (node.data?.schedulingMode === SCHEDULING_MODES.PERIODIC_BATCH) {
+      throw new Error(`${name} must use immediate scheduling with a custom policy.`);
+    }
+  }
+  return recipes;
+}
 
 export default function FlowSaveLoadPanel() {
   const {
@@ -50,6 +69,8 @@ export default function FlowSaveLoadPanel() {
     setIsRunning,
     policyAlias,
     setPolicyAlias,
+    policyRecipes,
+    setPolicyRecipes,
     deadlinePolicy,
     setDeadlinePolicy,
     simulationSeed,
@@ -175,6 +196,7 @@ export default function FlowSaveLoadPanel() {
         taskTypes,
         scenarioRows,
         policyAlias,
+        policyRecipes,
         deadlinePolicy,
         simulationSeed,
         simulationRunCount,
@@ -209,6 +231,7 @@ export default function FlowSaveLoadPanel() {
         taskTypes,
         scenarioRows,
         policyAlias,
+        policyRecipes,
         deadlinePolicy,
         simulationSeed,
         simulationRunCount,
@@ -227,6 +250,7 @@ export default function FlowSaveLoadPanel() {
     try {
       const data = await localStore.loadState(file);
       if (!data) return notify("No data found.", true);
+      const loadedRecipes = loadPolicyRecipes(data);
 
       const loadedMachines = data.machines || [];
       const loadedIots = data.iot || [];
@@ -252,6 +276,7 @@ export default function FlowSaveLoadPanel() {
       setMachineConfig(data.machineConfig || []);
       setTaskTypes(data.taskTypes || []);
       setScenarioRows(data.scenarioRows || []);
+      setPolicyRecipes(loadedRecipes);
       if (data.policyAlias) setPolicyAlias(data.policyAlias);
       setDeadlinePolicy(
         data.deadlinePolicy === "continue" ? "continue" : "drop",
@@ -317,6 +342,7 @@ export default function FlowSaveLoadPanel() {
       scenarioRows,
       machineConfig,
       policyAlias,
+      policyRecipes,
       deadlinePolicy,
       simulationSeed,
       simulationRunCount,
@@ -337,6 +363,7 @@ export default function FlowSaveLoadPanel() {
       try {
         const data = JSON.parse(event.target.result);
         if (data.machines && data.iot && data.edges) {
+          const loadedRecipes = loadPolicyRecipes(data);
           const otherNodes =
             data.nodes?.filter(
               (n) =>
@@ -360,6 +387,7 @@ export default function FlowSaveLoadPanel() {
           setEdges(data.edges);
           setMachines(data.machines);
           setIot(data.iot);
+          setPolicyRecipes(loadedRecipes);
           if (data.taskTypes) setTaskTypes(data.taskTypes);
           if (data.scenarioRows) setScenarioRows(data.scenarioRows);
           if (data.machineConfig) setMachineConfig(data.machineConfig);
@@ -380,6 +408,7 @@ export default function FlowSaveLoadPanel() {
           restoreTaskColorMemory(data.iot, importedColorMemory);
           await localStore.saveAs(file.name, {
             ...data,
+            policyRecipes: loadedRecipes,
             colorMemory: importedColorMemory,
           });
           notify("Imported and saved!");
@@ -409,6 +438,7 @@ export default function FlowSaveLoadPanel() {
       return;
     }
     setNodes([]);
+    setPolicyRecipes([]);
     setEdges([]);
     setMachines([]);
     setIot([]);

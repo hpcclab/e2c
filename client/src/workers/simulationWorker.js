@@ -13,6 +13,16 @@ function stopTimer() {
   timer = null;
 }
 
+function reportFailure(error) {
+  stopTimer();
+  engine = null;
+  paused = false;
+  self.postMessage({
+    type: "ERROR",
+    message: error instanceof Error ? error.message : "The visible simulation failed.",
+  });
+}
+
 function postSnapshot(type = "SNAPSHOT") {
   if (!engine) return;
   self.postMessage({ type, snapshot: engine.getSnapshot() });
@@ -34,10 +44,16 @@ function startTimer() {
   stopTimer();
   runStartedAt = performance.now();
   simulationStartedAt = engine?.currentTime ?? 0;
-  timer = setInterval(advanceFromElapsedTime, UPDATE_INTERVAL_MS);
+  timer = setInterval(() => {
+    try {
+      advanceFromElapsedTime();
+    } catch (error) {
+      reportFailure(error);
+    }
+  }, UPDATE_INTERVAL_MS);
 }
 
-self.onmessage = ({ data }) => {
+function handleMessage({ data }) {
   switch (data?.type) {
     case "START":
       stopTimer();
@@ -69,5 +85,13 @@ self.onmessage = ({ data }) => {
       break;
     default:
       break;
+  }
+}
+
+self.onmessage = (event) => {
+  try {
+    handleMessage(event);
+  } catch (error) {
+    reportFailure(error);
   }
 };

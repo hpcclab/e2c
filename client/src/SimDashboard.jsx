@@ -62,6 +62,7 @@ import {
 } from "./utils/graphDuplication";
 import { createLoadBalancerIdentity } from "./utils/loadBalancers";
 import { isTopologyReachable } from "./utils/topologyRouting";
+import { getSelectedJavaScriptPolicies, isRecipePolicyId } from "./utils/policyRecipes";
 import { attachDevicesToSpaces, applyDeviceMembership, updateWorkspaceMembers } from "./utils/workspaceMembership";
 import {
   MAX_BACKGROUND_WORKERS,
@@ -169,6 +170,8 @@ const SimDashboard = () => {
     totalTasks,
     policyAlias,
     setPolicyAlias,
+    policyRecipes,
+    setPolicyRecipes,
     deadlinePolicy,
     setDeadlinePolicy,
     schedulingMode,
@@ -1191,6 +1194,10 @@ const SimDashboard = () => {
       }
 
       const runCount = normalizeSimulationRunCount(simulationRunCount);
+      const scripts = getSelectedJavaScriptPolicies(policyAlias, nodes, policyRecipes);
+      if (scripts.length && !window.confirm(
+        `Run the selected JavaScript policies?\n\n${scripts.map(({ name }) => name).join("\n")}\n\nOnly run policies whose source you trust.`,
+      )) return;
       const simulationNodes = attachDevicesToSpaces(nodes);
       const simulationMachines = applyDeviceMembership(machines, simulationNodes);
       const simulationSources = applyDeviceMembership(iot, simulationNodes, true);
@@ -1250,6 +1257,8 @@ const SimDashboard = () => {
 
       const commonPayload = {
         policyAlias,
+        policyRecipes,
+        allowJavaScriptPolicies: scripts.length > 0,
         deadlinePolicy,
         schedulingMode,
         batchIntervalSeconds: normalizeBatchIntervalSeconds(
@@ -1373,6 +1382,7 @@ const SimDashboard = () => {
     setMissedTasks([]);
     setDataResults([]);
     setNodes([]);
+    setPolicyRecipes([]);
     setEdges([]);
     setMachines([]);
     setIot([]);
@@ -1672,9 +1682,11 @@ const SimDashboard = () => {
               </button>
             </div>
 
-            {sidebarMode === "loadBalancer" && (
+            {sidebarMode === "loadBalancer" && selectedLoadBalancer && (
               <EditLoadBalancerProperties
+                key={selectedLoadBalancer.id}
                 policyAlias={selectedLoadBalancerSettings.policyAlias}
+                policyRecipes={policyRecipes}
                 deadlinePolicy={selectedLoadBalancerSettings.deadlinePolicy}
                 schedulingMode={selectedLoadBalancerSettings.schedulingMode}
                 batchIntervalSeconds={
@@ -1687,43 +1699,38 @@ const SimDashboard = () => {
                 machineQueueLimit={
                   selectedLoadBalancerSettings.machineQueueLimit
                 }
-                onSave={(settings) => {
-                  const normalizedPolicy = normalizeSchedulingPolicyAlias(
-                    settings.policyAlias,
-                    settings.schedulingMode,
-                  );
-                  if (selectedLoadBalancer) {
-                    setNodes((currentNodes) =>
-                      currentNodes.map((node) =>
-                        node.id === selectedLoadBalancer.id
-                          ? {
-                              ...node,
-                              data: {
-                                ...node.data,
-                                ...settings,
-                                policyAlias: normalizedPolicy,
-                                batchIntervalSeconds:
-                                  normalizeBatchIntervalSeconds(
-                                    settings.batchIntervalSeconds,
-                                  ),
-                                machineQueueLimits:
-                                  normalizeMachineQueueLimits(
-                                    settings.machineQueueLimits,
-                                  ),
-                                machineQueueLimit: normalizeMachineQueueLimit(
-                                  settings.machineQueueLimit,
+                onSave={({ policyRecipes: updatedRecipes, ...settings }) => {
+                  const normalizedPolicy = isRecipePolicyId(settings.policyAlias)
+                    ? settings.policyAlias
+                    : normalizeSchedulingPolicyAlias(
+                        settings.policyAlias,
+                        settings.schedulingMode,
+                      );
+                  setPolicyRecipes(updatedRecipes);
+                  setNodes((currentNodes) =>
+                    currentNodes.map((node) =>
+                      node.id === selectedLoadBalancer.id
+                        ? {
+                            ...node,
+                            data: {
+                              ...node.data,
+                              ...settings,
+                              policyAlias: normalizedPolicy,
+                              batchIntervalSeconds:
+                                normalizeBatchIntervalSeconds(
+                                  settings.batchIntervalSeconds,
                                 ),
-                              },
-                            }
-                          : node,
-                      ),
-                    );
-                  } else {
-                    setPolicyAlias(normalizedPolicy);
-                    setDeadlinePolicy(settings.deadlinePolicy);
-                    setSchedulingMode(settings.schedulingMode);
-                    setBatchIntervalSeconds(settings.batchIntervalSeconds);
-                  }
+                              machineQueueLimits: normalizeMachineQueueLimits(
+                                settings.machineQueueLimits,
+                              ),
+                              machineQueueLimit: normalizeMachineQueueLimit(
+                                settings.machineQueueLimit,
+                              ),
+                            },
+                          }
+                        : node,
+                    ),
+                  );
                 }}
               />
             )}
