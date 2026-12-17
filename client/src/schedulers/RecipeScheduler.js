@@ -2,14 +2,9 @@ import { BaseScheduler } from "./BaseScheduler.js";
 import { getMachineEetMean } from "../utils/executionTime.js";
 import { machineTaskEnergyJ } from "../utils/energy.js";
 import { compileJavaScriptPolicy } from "../utils/javascriptPolicy.js";
-import { buildPolicyRuleMetrics } from "../utils/policyRuleMetrics.js";
+import { buildPolicyRuleMetrics, buildPolicyTaskMetrics, snapshotMachineQueue } from "../utils/policyRuleMetrics.js";
 import { compilePolicyRules } from "../utils/policyRules.js";
-import { RULE_VARIABLES } from "../utils/policyRuleVariables.js";
 import { rankRecipeMachines } from "../utils/policyRecipes.js";
-
-const taskMetrics = RULE_VARIABLES
-  .filter(({ group }) => group === "Task" || group === "Source upload")
-  .map(({ name }) => name);
 
 export class RecipeScheduler extends BaseScheduler {
   constructor(options) {
@@ -42,28 +37,53 @@ export class RecipeScheduler extends BaseScheduler {
     });
   }
 
+  snapshotWaitingTask(task) {
+    const sourceId = task.source_id ?? this.getTaskSource(task)?.id;
+    const metrics = buildPolicyTaskMetrics(task, sourceId, this.getTime());
+    return Object.freeze({ ...metrics, id: metrics.task_id });
+  }
+
   selectJavaScriptMachine(machines, task, sourceId) {
-    const candidates = Object.freeze(machines.map((machine) => {
+    // choose() removed the current task from the balancer queue. Put it first
+    // even on a retry, then include only the backlog that has already arrived.
+    const tasks = [this.snapshotWaitingTask(task)];
+    for (const waitingTask of this.batchQueue) {
+      // The engine sorts this queue by arrival time before scheduling.
+      if (waitingTask.arrival_time > this.getTime()) {
+        break;
+      }
+      tasks.push(this.snapshotWaitingTask(waitingTask));
+    }
+
+    const candidates = [];
+    for (const machine of machines) {
       const metrics = this.metricsFor(machine, task, sourceId);
-      return Object.freeze({
+      candidates.push(Object.freeze({
         ...metrics,
         id: metrics.machine_id,
         name: metrics.machine_name,
         queueLength: metrics.queue_length,
-      });
-    }));
-    const first = candidates[0];
-    const taskSnapshot = Object.freeze({
-      ...Object.fromEntries(taskMetrics.map((key) => [key, first[key]])),
-      id: first.task_id,
+        queue: snapshotMachineQueue(machine, metrics.busy),
+      }));
+    }
+    const input = Object.freeze({
+      task: tasks[0],
+      tasks: Object.freeze(tasks),
+      machines: Object.freeze(candidates),
     });
+
     try {
       const chooseMachine = this.chooseMachine;
-      const id = chooseMachine(Object.freeze({ task: taskSnapshot, machines: candidates }));
-      if (id === null) return null;
-      const index = candidates.findIndex((candidate) => candidate.id === id);
-      if (index < 0) throw new Error("Return an eligible machine's ID or null to wait.");
-      return machines[index];
+      const id = chooseMachine(input);
+      if (id === null) {
+        return null;
+      }
+      for (const machine of machines) {
+        if (String(machine.id) === id) {
+          return machine;
+        }
+      }
+      throw new Error("Return an eligible machine's ID or null to wait.");
     } catch (error) {
       throw new Error(`JavaScript policy "${this.recipe.name}": ${String(error?.message ?? error)}`);
     }

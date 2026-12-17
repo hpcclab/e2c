@@ -39,10 +39,54 @@ function queueWork(machine, now) {
   return { busy, runningRemaining, queuedWork };
 }
 
-export function buildPolicyRuleMetrics({ task, machine, sourceId, now, queueLimit }) {
+function taskFacts(task, sourceId) {
+  return {
+    task_id: String(task.id ?? ""),
+    task_type: String(task.task_type ?? ""),
+    source_id: String(sourceId ?? ""),
+    data_size: Math.max(0, finiteNumber(task.data_size, DEFAULT_REFERENCE_DATA_SIZE_KB)),
+    deadline: finiteNumber(task.deadline),
+  };
+}
+
+export function buildPolicyTaskMetrics(task, sourceId, now) {
+  const facts = taskFacts(task, sourceId);
   const generationTime = finiteNumber(task.generation_time, 0);
   const arrivalTime = finiteNumber(task.arrival_time, generationTime);
-  const deadline = finiteNumber(task.deadline);
+  return {
+    ...facts,
+    generation_time: generationTime,
+    arrival_time: arrivalTime,
+    current_time: now,
+    waiting_time: Math.max(0, now - arrivalTime),
+    time_to_deadline: facts.deadline === null ? null : facts.deadline - now,
+    upload_time: finiteNumber(task.travel_time, Math.max(0, arrivalTime - generationTime)),
+    upload_bandwidth: finiteNumber(task.data_rate_kbps),
+    upload_energy: networkTransferEnergyJ(task),
+  };
+}
+
+export function snapshotMachineQueue(machine, busy) {
+  const queue = [];
+  for (const task of machine.queue ?? []) {
+    const facts = taskFacts(task, task.source_id);
+    let status = "QUEUED";
+    if (queue.length === 0 && busy) {
+      status = "RUNNING";
+    }
+    queue.push(Object.freeze({
+      ...facts,
+      id: facts.task_id,
+      status,
+      start_time: finiteNumber(task.start_time),
+      estimated_execution_time: finiteNumber(task.estimated_execution_time),
+    }));
+  }
+  return Object.freeze(queue);
+}
+
+export function buildPolicyRuleMetrics({ task, machine, sourceId, now, queueLimit }) {
+  const taskMetrics = buildPolicyTaskMetrics(task, sourceId, now);
   const queueLength = machine.queue?.length ?? 0;
   const queueCapacity = finiteNumber(queueLimit);
   const work = queueWork(machine, now);
@@ -56,16 +100,7 @@ export function buildPolicyRuleMetrics({ task, machine, sourceId, now, queueLimi
   const machinePrice = finiteNumber(machine.price, 0);
 
   return {
-    task_id: String(task.id ?? ""),
-    task_type: String(task.task_type ?? ""),
-    source_id: String(sourceId ?? ""),
-    data_size: Math.max(0, finiteNumber(task.data_size, DEFAULT_REFERENCE_DATA_SIZE_KB)),
-    generation_time: generationTime,
-    arrival_time: arrivalTime,
-    current_time: now,
-    deadline,
-    waiting_time: Math.max(0, now - arrivalTime),
-    time_to_deadline: deadline === null ? null : deadline - now,
+    ...taskMetrics,
     machine_id: String(machine.id),
     machine_name: String(machine.name ?? ""),
     reachable: true,
@@ -81,12 +116,9 @@ export function buildPolicyRuleMetrics({ task, machine, sourceId, now, queueLimi
     battery_remaining: batteryRemaining,
     energy_rate: machineProcessingEnergyRateJPerKb(machine),
     machine_price: machinePrice,
-    upload_time: finiteNumber(task.travel_time, Math.max(0, arrivalTime - generationTime)),
-    upload_bandwidth: finiteNumber(task.data_rate_kbps),
-    upload_energy: networkTransferEnergyJ(task),
     predicted_wait: predictedWait,
     predicted_finish: predictedFinish,
-    deadline_margin: deadline === null ? null : deadline - predictedFinish,
+    deadline_margin: taskMetrics.deadline === null ? null : taskMetrics.deadline - predictedFinish,
     processing_energy: processingEnergy,
     battery_after: batteryRemaining === null ? null : Math.max(0, batteryRemaining - processingEnergy),
     processing_cost: machinePrice * expectedRuntime,

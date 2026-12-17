@@ -165,6 +165,64 @@ test("JavaScript receives frozen eligibility snapshots and cannot return an inel
   );
 });
 
+test("JavaScript sees arrived tasks at its own balancer and the tasks on each candidate machine", () => {
+  const balancer = "LBNode_custom";
+  const otherBalancer = "LBNode_fcfs";
+  const engine = new SimulationEngine(payload({
+    allowJavaScriptPolicies: true,
+    policyRecipes: [{ ...recipe("javascript"), javascriptSource: DEFAULT_JAVASCRIPT_POLICY }],
+    nodes: [
+      { id: balancer, type: "LBNode", data: { policyAlias: "custom:test" } },
+      { id: otherBalancer, type: "LBNode", data: { policyAlias: "FCFS" } },
+    ],
+    iot: [{ id: 7, properties: { task_type: "A" } }, { id: 8, properties: { task_type: "A" } }],
+    edges: [
+      { source: "nd_7", target: balancer },
+      { source: balancer, target: "1" },
+      { source: balancer, target: "2" },
+      { source: "nd_8", target: otherBalancer },
+      { source: otherBalancer, target: "3" },
+    ],
+    tasks: [
+      task(3), task(2), task(1),
+      task(4, { arrival_time: 1 }), // Generated and still in transit.
+      task(5, { source_id: 8 }),   // Waiting at a different load balancer.
+    ],
+  }));
+
+  const decisions = [];
+  engine.scheduler.chooseMachine = (input) => {
+    decisions.push(input);
+    if (decisions.length === 1) {
+      return null;
+    }
+    return input.machines[0].id;
+  };
+  engine.advanceTo(0.04);
+
+  const waitingIds = (input) => input.tasks.map((task) => task.id);
+  assert.deepEqual(decisions.map(waitingIds), [
+    ["1", "2", "3"], ["1", "2", "3"], ["2", "3"], ["3"],
+  ]);
+  const last = decisions[3];
+  assert.equal(last.task, last.tasks[0]);
+  assert.equal(last.task.id, "3");
+  assert.equal(last.task.source_id, "7");
+  assert.equal(decisions[0].machines[0].queue.length, 0);
+  assert.equal(last.machines[1].queue.length, 0);
+  const queue = last.machines[0].queue;
+  assert.equal(queue.length, last.machines[0].queueLength);
+  assert.deepEqual(queue.map((task) => [task.id, task.task_type, task.status]), [
+    ["1", "A", "RUNNING"], ["2", "A", "QUEUED"],
+  ]);
+  assert.ok(Object.isFrozen(last.tasks));
+  assert.ok(Object.isFrozen(decisions[0].tasks[1]));
+  assert.ok(Object.isFrozen(queue));
+  assert.throws(() => {
+    queue[0].id = "changed";
+  }, TypeError);
+});
+
 test("machine preferences produce distinct expected decisions", () => {
   const choices = [
     ["least-queued", "First"],

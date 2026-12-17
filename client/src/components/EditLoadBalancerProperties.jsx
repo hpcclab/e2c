@@ -1,13 +1,11 @@
 import NumberInput from "./NumberInput";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
+import AddPolicyDialog from "./AddPolicyDialog";
 import BatchSchedulingHelp from "./BatchSchedulingHelp";
 import DeadlinePolicyHelp from "./DeadlinePolicyHelp";
 import SchedulingPolicyHelp from "./SchedulingPolicyHelp";
-import {
-  MACHINE_RANKINGS,
-  normalizePolicyRecipe,
-} from "../utils/policyRecipes.js";
+import { normalizePolicyRecipe } from "../utils/policyRecipes.js";
 import { compileJavaScriptPolicy } from "../utils/javascriptPolicy.js";
 import { compilePolicyRules } from "../utils/policyRules.js";
 import {
@@ -92,17 +90,25 @@ const ReadOnlyValue = ({ children }) => (
 
 const RecipeDetails = ({ recipe, onCopy }) => {
   const javascript = recipe.machineRanking === "javascript";
-  const source = javascript ? recipe.javascriptSource : recipe.ruleSource;
   return (
     <>
       <p className="text-xs leading-5 text-gray-600">{recipeDescription(recipe)}</p>
-      {source && (
+      {javascript && onCopy && (
+        <button
+          type="button"
+          onClick={onCopy}
+          className="text-xs font-semibold text-blue-700 hover:underline"
+        >
+          Copy with another file
+        </button>
+      )}
+      {recipe.machineRanking === "rules" && recipe.ruleSource && (
         <details className="rounded border border-gray-200 bg-gray-50 px-3 py-2">
           <summary className="cursor-pointer text-xs font-semibold text-gray-700">
-            {javascript ? "View JavaScript code" : "View policy rules"}
+            View policy rules
           </summary>
           <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-gray-800">
-            {source}
+            {recipe.ruleSource}
           </pre>
           {onCopy && (
             <button
@@ -110,7 +116,7 @@ const RecipeDetails = ({ recipe, onCopy }) => {
               onClick={onCopy}
               className="mt-2 text-xs font-semibold text-blue-700 hover:underline"
             >
-              {javascript ? "Copy with another file" : "Copy and edit rules"}
+              Copy and edit rules
             </button>
           )}
         </details>
@@ -128,11 +134,21 @@ const RuleVariableReference = ({ javascript }) => (
     </summary>
     <div className="mt-2 max-h-64 space-y-3 overflow-auto">
       {javascript && (
-        <p className="text-xs leading-5 text-gray-600">
-          Each candidate has string fields <code>id</code> and <code>name</code>,
-          a numeric <code>queueLength</code>, and the fields listed below.
-          The task also has a string <code>id</code>.
-        </p>
+        <div className="space-y-2 text-xs leading-5 text-gray-600">
+          <p>
+            <code>input.tasks</code> lists the tasks that have arrived and are waiting at this load balancer.
+            The first entry is the current task, also available as <code>input.task</code>.
+            Each task has a string <code>id</code> and the task and upload fields below.
+          </p>
+          <p>
+            <code>input.machines</code> lists eligible machines. Each has a string <code>id</code> and <code>name</code>.
+            Its <code>queue</code> lists assigned tasks in queue order, including any running task.
+            Each entry has an <code>id</code>, <code>task_type</code>, <code>source_id</code>, <code>data_size</code>,
+            {" "}<code>deadline</code>, <code>start_time</code>, <code>estimated_execution_time</code>,
+            and a <code>status</code> of <code>RUNNING</code> or <code>QUEUED</code>.
+            An empty queue has length zero. <code>queueLength</code> also gives the count.
+          </p>
+        </div>
       )}
       {ruleVariableGroups.map((group) => (
         <section key={group}>
@@ -144,7 +160,7 @@ const RuleVariableReference = ({ javascript }) => (
                   <dt className="break-words font-medium text-gray-800">
                     <code>
                       {javascript && (group === "Task" || group === "Source upload"
-                        ? "task."
+                        ? "tasks[0]."
                         : "machines[0].")}
                       {name}
                     </code>
@@ -161,42 +177,47 @@ const RuleVariableReference = ({ javascript }) => (
   </details>
 );
 
-const JavaScriptPolicyFile = ({ file, error, loading, onFile }) => (
-  <div className="space-y-2">
-    <label htmlFor="new-policy-javascript" className="block text-sm font-medium text-gray-700">
-      JavaScript policy file
-    </label>
-    <p id="new-policy-javascript-help" className="text-xs leading-5 text-gray-600">
-      Choose a <code>.js</code> file with a synchronous <code>chooseMachine(&#123; task, machines &#125;)</code> function.
-      Return an eligible machine’s string <code>id</code> or <code>null</code> to wait.
-      The code runs locally when you start the simulation.
-    </p>
-    <input
-      id="new-policy-javascript"
-      type="file"
-      accept=".js"
-      aria-describedby={error ? "new-policy-javascript-help javascript-file-error" : "new-policy-javascript-help"}
-      aria-invalid={Boolean(error) || undefined}
-      onChange={({ currentTarget }) => {
-        const selected = currentTarget.files?.[0];
-        currentTarget.value = "";
-        if (selected) onFile(selected);
-      }}
-      className="block w-full rounded border border-blue-200 bg-white p-2 text-xs file:mr-2 file:rounded file:border-0 file:bg-blue-50 file:px-2 file:py-1 file:font-semibold file:text-blue-700"
-    />
-    {error && <p id="javascript-file-error" role="alert" className="text-xs text-red-700">{error}</p>}
-    {loading && <p role="status" className="text-xs text-gray-600">Reading file…</p>}
-    {file && (
-      <div className="rounded border border-blue-200 bg-white px-3 py-2">
-        <p role="status" className="break-all text-xs font-semibold text-gray-700">{file.name} · Syntax valid</p>
-        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5 text-gray-800">
-          {file.source}
-        </pre>
+function JavaScriptPolicyFile({ file, error, loading, onFile }) {
+  let status = "No file selected";
+  if (loading) {
+    status = "Reading file…";
+  } else if (file) {
+    status = `${file.name} · Syntax valid`;
+  }
+  return (
+    <div className="space-y-2">
+      <label htmlFor="new-policy-javascript" className="block text-sm font-medium text-gray-700">
+        JavaScript policy file
+      </label>
+      <p id="new-policy-javascript-help" className="text-xs leading-5 text-gray-600">
+        Copy the template below into your editor, save your changes as a <code>.js</code> file, then choose that file here.
+      </p>
+      <div className="flex items-center gap-3 rounded-md border border-blue-200 p-2">
+        <span className="relative shrink-0 rounded bg-blue-50 px-3 py-1.5 text-sm font-semibold text-blue-700 focus-within:outline-2 focus-within:outline-blue-600 hover:bg-blue-100">
+          <span aria-hidden="true">Choose file</span>
+          <input
+            id="new-policy-javascript"
+            type="file"
+            accept=".js"
+            aria-describedby={error ? "new-policy-javascript-help javascript-file-error" : "new-policy-javascript-help javascript-file-status"}
+            aria-invalid={Boolean(error) || undefined}
+            onChange={({ currentTarget }) => {
+              const selected = currentTarget.files?.[0];
+              currentTarget.value = "";
+              if (selected) {
+                onFile(selected);
+              }
+            }}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          />
+        </span>
+        <span id="javascript-file-status" role="status" className="min-w-0 break-all text-sm text-gray-700">{status}</span>
       </div>
-    )}
-    <RuleVariableReference javascript />
-  </div>
-);
+      {error && <p id="javascript-file-error" role="alert" className="text-xs text-red-700">{error}</p>}
+      <RuleVariableReference javascript />
+    </div>
+  );
+}
 
 const PolicyRulesEditor = ({ value, onChange, check, onCheck }) => (
     <div className="space-y-2">
@@ -368,14 +389,20 @@ const EditLoadBalancerProperties = ({
   const handleAddPolicy = () => {
     if (newPolicyUsesJavaScript && !javaScriptFile) return;
     try {
-      const recipe = normalizePolicyRecipe({
+      const newPolicy = {
         schemaVersion: 1,
         id: `custom:policy-${nanoid()}`,
         name: newPolicyName,
         machineRanking: newMachineRanking,
-        ...(newMachineRanking === "rules" ? { ruleSource: newRuleSource } : {}),
-        ...(newPolicyUsesJavaScript ? { javascriptSource: javaScriptFile.source } : {}),
-      });
+      };
+      if (newMachineRanking === "rules") {
+        newPolicy.ruleSource = newRuleSource;
+      }
+      if (newPolicyUsesJavaScript) {
+        newPolicy.javascriptSource = javaScriptFile.source;
+        newPolicy.javascriptFileName = javaScriptFile.name;
+      }
+      const recipe = normalizePolicyRecipe(newPolicy);
       if (draftPolicyOptions.some((option) => option.name.toLowerCase() === recipe.name.toLowerCase())) {
         throw new Error("A policy with this name already exists. Choose another name.");
       }
@@ -592,12 +619,13 @@ const EditLoadBalancerProperties = ({
           {draftRecipe && (
             <RecipeDetails
               recipe={draftRecipe}
-              onCopy={!addingPolicy ? () => copyPolicy(draftRecipe) : undefined}
+              onCopy={() => copyPolicy(draftRecipe)}
             />
           )}
-          {draft.schedulingMode === SCHEDULING_MODES.IMMEDIATE && !addingPolicy && (
+          {draft.schedulingMode === SCHEDULING_MODES.IMMEDIATE && (
             <button
               type="button"
+              aria-haspopup="dialog"
               onClick={() => setAddingPolicy(true)}
               className="rounded border border-blue-600 px-3 py-1.5 text-sm font-semibold text-blue-700 hover:bg-blue-50"
             >
@@ -605,44 +633,30 @@ const EditLoadBalancerProperties = ({
             </button>
           )}
           {draft.schedulingMode === SCHEDULING_MODES.IMMEDIATE && addingPolicy && (
-            <div className="space-y-3 rounded border border-blue-200 bg-blue-50 p-3">
-              <h4 className="text-sm font-semibold text-gray-800">Create a policy</h4>
+            <AddPolicyDialog
+              showTemplate={newPolicyUsesJavaScript}
+              canAdd={!newPolicyUsesJavaScript || Boolean(javaScriptFile)}
+              error={policyError}
+              onAdd={handleAddPolicy}
+              onCancel={closePolicyBuilder}
+            >
               <div className="space-y-1">
                 <label htmlFor="new-policy-name" className="block text-sm font-medium text-gray-700">
                   Policy name
                 </label>
                 <input
                   id="new-policy-name"
+                  required
+                  autoComplete="off"
                   maxLength={80}
                   value={newPolicyName}
                   onChange={(event) => {
                     setNewPolicyName(event.target.value);
                     setPolicyError("");
                   }}
-                  placeholder="e.g. My FCFS"
+                  placeholder="e.g. Shortest queue first"
                   className="w-full rounded border bg-white px-3 py-2 text-sm"
                 />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="new-policy-ranking" className="block text-sm font-medium text-gray-700">
-                  Machine selection method
-                </label>
-                <select
-                  id="new-policy-ranking"
-                  value={newMachineRanking}
-                  onChange={(event) => {
-                    setNewMachineRanking(event.target.value);
-                    fileRead.current += 1;
-                    setReadingFile(false);
-                    setSourceCheck(null);
-                    setPolicyError("");
-                  }}
-                  className="w-full rounded border bg-white px-3 py-2 text-sm"
-                >
-                  {MACHINE_RANKINGS.map(({ value, label }) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
               </div>
               {newPolicyUsesJavaScript ? (
                 <JavaScriptPolicyFile
@@ -667,26 +681,7 @@ const EditLoadBalancerProperties = ({
                   {recipeDescription({ machineRanking: newMachineRanking })}
                 </p>
               )}
-              {policyError && <p role="alert" className="text-xs leading-5 text-red-700">{policyError}</p>}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={handleAddPolicy}
-                  disabled={newPolicyUsesJavaScript && !javaScriptFile}
-                  className="rounded bg-blue-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-gray-400"
-                >
-                  Add and select
-                </button>
-                <button
-                  type="button"
-                  onClick={closePolicyBuilder}
-                  className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"
-                >
-                  Cancel policy
-                </button>
-              </div>
-              <p className="text-xs leading-5 text-gray-500">Save the load balancer to apply your new policy.</p>
-            </div>
+            </AddPolicyDialog>
           )}
         </div>
 

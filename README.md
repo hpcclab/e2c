@@ -10,32 +10,32 @@ An immediate-mode load balancer can load a `.js` file to choose a machine for ea
 
 ### File format
 
-Define a regular, synchronous `function chooseMachine({ task, machines })` at the top level of a plain JavaScript file. Put any helper functions in the same file.
+Define a regular, synchronous `function chooseMachine(input)` at the top level of a plain JavaScript file. Put any helper functions in the same file.
 
-- `task` describes the current task. `machines` is a nonempty array of eligible candidates in E2C's machine order. If there are no eligible machines, E2C waits and skips the call.
+- `input.tasks` lists tasks that have arrived and are waiting at this load balancer, in dispatch order. The returned machine gets `input.tasks[0]`. Existing policies can still use `input.task` for that same task.
+- `input.machines` is a nonempty array of eligible candidates in E2C's machine order. If no machine can accept the current task, E2C waits and skips the call. Each candidate's `queue` holds its assigned tasks in queue order, including the running task.
 - Return `machine.id` as a string to assign the task. Return `null` to leave the task waiting so E2C can retry it. An invalid result, such as an ID outside the candidate list, stops the run with an error.
-- The inputs are read-only snapshots. Use `[...machines].sort(...)` if your policy needs a sorted array.
+- The inputs, including the task lists and queue entries, are read-only snapshots of this decision.
 
 ### Example policy
 
-Save this as [shortest-queue-loop.js](examples/shortest-queue-loop.js). It picks the first eligible machine with an empty queue. If every queue has work, it picks the shortest queue. Equal lengths keep the first machine in E2C's order.
+The starter in **Add policy** picks the eligible machine with the shortest queue. Its comments explain how to change the choice in your own editor. The comparison works like this:
 
 ```js
 function chooseMachine(input) {
   const machines = input.machines;
-  let bestMachine = machines[0];
-
-  for (const machine of machines) {
-    if (machine.queueLength === 0) {
-      return machine.id;
-    }
-
-    if (machine.queueLength < bestMachine.queueLength) {
-      bestMachine = machine;
-    }
+  const tasks = input.tasks;
+  if (tasks.length === 0 || machines.length === 0) {
+    return null;
   }
 
-  return bestMachine.id;
+  let machine = machines[0];
+  for (const candidate of machines) {
+    if (candidate.queue.length < machine.queue.length) {
+      machine = candidate;
+    }
+  }
+  return machine.id;
 }
 ```
 
@@ -50,6 +50,7 @@ For example, if Standard CPU has one assigned task and Fast CPU has none, the fu
 | `task.arrival_time`, `task.waiting_time` | Simulation arrival time and elapsed wait in seconds |
 | `task.deadline`, `task.time_to_deadline` | Deadline time and seconds remaining, or `null` when unset |
 | `machine.id`, `machine.name` | Candidate ID and display name, both strings |
+| `machine.queue` | Array of assigned task snapshots. Each entry includes its ID, type, source ID, size, deadline, start time, estimated execution time, and status (`RUNNING` or `QUEUED`). |
 | `machine.queueLength` or `machine.queue_length` | Assigned tasks, including any task currently running |
 | `machine.available_queue_slots` | Open slots, or `null` for an unlimited queue |
 | `machine.expected_runtime`, `machine.predicted_wait` | Estimated processing and queue wait in seconds |
@@ -61,11 +62,14 @@ Open **Policy inputs** under the JavaScript policy file picker for the full refe
 ### Load and run
 
 1. In the local E2C simulator, open a load balancer and click **Edit**. Set its scheduling mode to **Immediate**.
-2. Click **Add policy**, choose **JavaScript function**, and select your `.js` file. E2C checks the syntax and shows the source.
-3. Click **Add and select**, then **Save**. Start the simulation and confirm that you want to run the selected JavaScript. Use a source file you trust.
-4. Open **Reports → Task Results** to inspect each assignment.
+2. Click **Add policy** and enter a policy name in the dialog.
+3. Click **Copy template**, paste it into your own editor, and save your policy as a `.js` file. Choose that file in the dialog. E2C shows the filename and confirms valid syntax.
+4. Click **Add and select**, then **Save**. Start the simulation and confirm that you want to run the selected JavaScript. Use a source file you trust.
+5. Open **Reports → Task Results** to inspect each assignment.
 
-E2C saves a copy of the loaded source with the workspace. After editing the file on disk, use **View JavaScript code → Copy with another file** in the load balancer editor to load the revised version.
+To share the simulation, choose **File → Export → Download ZIP**. The ZIP contains `workspace.json` with the topology, workload and settings, plus a `policies/` folder with each JavaScript policy. **File → Import** opens the ZIP directly and restores the policy selected at each load balancer. Older JSON workspaces still import.
+
+You can edit a policy in your own editor. Keep its path in the ZIP and import the updated ZIP, or use **Copy with another file** in the load balancer editor.
 
 To reproduce the demo, import the [four-task workspace](examples/four-task-workspace.json) through **File → Import**. Load the example JavaScript file through **Add policy** and select it before starting the simulation. In the verified run, tasks 1–4 went to Standard CPU, Fast CPU, Standard CPU, and Fast CPU, with zero missed deadlines.
 

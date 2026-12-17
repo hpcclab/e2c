@@ -36,24 +36,24 @@ export function normalizePolicyRecipe(input) {
     throw new Error("Enter a custom policy name between 1 and 80 characters.");
   }
   assertMachineRanking(input.machineRanking);
-  let ruleSource;
-  if (input.machineRanking === "rules") {
-    compilePolicyRules(input.ruleSource);
-    ruleSource = input.ruleSource.trim();
-  }
-  let javascriptSource;
-  if (input.machineRanking === "javascript") {
-    compileJavaScriptPolicy(input.javascriptSource);
-    javascriptSource = input.javascriptSource.trim();
-  }
-  return {
+  const recipe = {
     schemaVersion: 1,
     id: input.id,
     name,
     machineRanking: input.machineRanking,
-    ...(ruleSource === undefined ? {} : { ruleSource }),
-    ...(javascriptSource === undefined ? {} : { javascriptSource }),
   };
+  if (input.machineRanking === "rules") {
+    compilePolicyRules(input.ruleSource);
+    recipe.ruleSource = input.ruleSource.trim();
+  }
+  if (input.machineRanking === "javascript") {
+    compileJavaScriptPolicy(input.javascriptSource);
+    recipe.javascriptSource = input.javascriptSource;
+    if (typeof input.javascriptFileName === "string" && input.javascriptFileName.trim()) {
+      recipe.javascriptFileName = input.javascriptFileName;
+    }
+  }
+  return recipe;
 }
 
 export function validatePolicyRecipes(input = []) {

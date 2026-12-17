@@ -15,8 +15,10 @@ import {
 import "../assets/saveload.css";
 import { colorMemory } from "./Task";
 import { sourceTaskColorKey } from "../utils/taskColors";
-import { isRecipePolicyId, validatePolicyRecipes } from "../utils/policyRecipes";
-import { SCHEDULING_MODES } from "../utils/scheduling";
+import { createWorkspaceArchive, readWorkspaceFile, validateWorkspace } from "../utils/workspaceArchive";
+import { downloadBlob } from "../utils/downloadBlob";
+import { syncDeviceNodes } from "../utils/syncDeviceNodes";
+import { normalizeBatchIntervalSeconds, normalizeSchedulingMode } from "../utils/scheduling";
 
 const TASK_COLOR_NAME_TO_INDEX = {
   Slate: 0,
@@ -29,21 +31,8 @@ const TASK_COLOR_NAME_TO_INDEX = {
   Fuchsia: 7,
 };
 
-function loadPolicyRecipes(data) {
-  const recipes = validatePolicyRecipes(data.policyRecipes);
-  const recipeIds = new Set(recipes.map(({ id }) => id));
-  for (const node of data.nodes ?? []) {
-    const alias = node.data?.policyAlias;
-    if (node.type !== "LBNode" || !isRecipePolicyId(alias)) continue;
-    const name = node.data?.name || "Load balancer";
-    if (!recipeIds.has(alias)) {
-      throw new Error(`${name} references a missing custom policy.`);
-    }
-    if (node.data?.schedulingMode === SCHEDULING_MODES.PERIODIC_BATCH) {
-      throw new Error(`${name} must use immediate scheduling with a custom policy.`);
-    }
-  }
-  return recipes;
+function workspaceBaseName(name) {
+  return name.trim().replace(/\.(zip|json)$/i, "") || "workspace";
 }
 
 export default function FlowSaveLoadPanel() {
@@ -56,9 +45,25 @@ export default function FlowSaveLoadPanel() {
     iot,
     setMachines,
     setIot,
+    workspaces,
+    setWorkspaces,
+    setLoadBalancers,
     workloadFileName,
+    setWorkloadFileName,
+    workloadTableData,
+    setWorkloadTableData,
+    workloadFileUploaded,
+    setWorkloadFileUploaded,
     profilingFileName,
+    setProfilingFileName,
+    profilingTableData,
+    setProfilingTableData,
+    profilingFileUploaded,
+    setProfilingFileUploaded,
     configFileName,
+    setConfigFileName,
+    configFileUploaded,
+    setConfigFileUploaded,
     machineConfig,
     setMachineConfig,
     taskTypes,
@@ -66,13 +71,19 @@ export default function FlowSaveLoadPanel() {
     scenarioRows,
     setScenarioRows,
     generateMachineConfig,
+    stopSimulationWorker,
     setIsRunning,
+    setShowSidebar,
     policyAlias,
     setPolicyAlias,
     policyRecipes,
     setPolicyRecipes,
     deadlinePolicy,
     setDeadlinePolicy,
+    schedulingMode,
+    setSchedulingMode,
+    batchIntervalSeconds,
+    setBatchIntervalSeconds,
     simulationSeed,
     setSimulationSeed,
     simulationRunCount,
@@ -87,6 +98,8 @@ export default function FlowSaveLoadPanel() {
   const [files, setFiles] = useState([]);
   const [selectedFile, setSelectedFile] = useState("");
   const [newFileName, setNewFileName] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [status, setStatus] = useState(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -175,39 +188,47 @@ export default function FlowSaveLoadPanel() {
     }
   };
 
+  function getWorkspaceData() {
+    return {
+      nodes,
+      edges,
+      machines,
+      iot,
+      workspaces,
+      workloadFileName,
+      workloadTableData,
+      workloadFileUploaded,
+      profilingFileName,
+      profilingTableData,
+      profilingFileUploaded,
+      configFileName,
+      configFileUploaded,
+      machineConfig: machineConfig || generateMachineConfig(machines, taskTypes),
+      taskTypes,
+      scenarioRows,
+      policyAlias,
+      policyRecipes,
+      deadlinePolicy,
+      schedulingMode,
+      batchIntervalSeconds,
+      simulationSeed,
+      simulationRunCount,
+      simulationSeeds,
+      colorMemory: getPersistedTaskColorMemory(iot),
+    };
+  }
+
   const saveAs = async () => {
-    const filename = newFileName.trim();
-    if (!filename) return notify("Enter a filename", true);
-    const fileWithExtension = filename.toLowerCase().endsWith(".json")
-      ? filename
-      : `${filename}.json`;
+    if (!newFileName.trim()) {
+      return notify("Enter a filename", true);
+    }
+    const filename = workspaceBaseName(newFileName) + ".zip";
     try {
-      if (!machineConfig) generateMachineConfig(machines, taskTypes);
-      const persistedColorMemory = getPersistedTaskColorMemory(iot);
-      await localStore.saveAs(fileWithExtension, {
-        nodes,
-        edges,
-        machines,
-        iot,
-        workloadFileName,
-        profilingFileName,
-        configFileName,
-        machineConfig,
-        taskTypes,
-        scenarioRows,
-        policyAlias,
-        policyRecipes,
-        deadlinePolicy,
-        simulationSeed,
-        simulationRunCount,
-        simulationSeeds,
-        colorMemory: persistedColorMemory,
-        filename: fileWithExtension,
-      });
-      notify("Saved as " + fileWithExtension);
+      await localStore.saveAs(filename, getWorkspaceData());
+      notify("Saved as " + filename);
       fetchFiles();
       setNewFileName("");
-      setSelectedFile(fileWithExtension);
+      setSelectedFile(filename);
       setActiveSection("open");
     } catch (err) {
       notify("Save failed: " + err.message, true);
@@ -215,30 +236,11 @@ export default function FlowSaveLoadPanel() {
   };
 
   const save = async () => {
-    if (!selectedFile) return notify("Select a file first from Open", true);
+    if (!selectedFile) {
+      return notify("Select a file first from Open", true);
+    }
     try {
-      if (!machineConfig) generateMachineConfig(machines, taskTypes);
-      const persistedColorMemory = getPersistedTaskColorMemory(iot);
-      await localStore.saveState(selectedFile, {
-        nodes,
-        edges,
-        machines,
-        iot,
-        workloadFileName,
-        profilingFileName,
-        configFileName,
-        machineConfig,
-        taskTypes,
-        scenarioRows,
-        policyAlias,
-        policyRecipes,
-        deadlinePolicy,
-        simulationSeed,
-        simulationRunCount,
-        simulationSeeds,
-        colorMemory: persistedColorMemory,
-        filename: selectedFile,
-      });
+      await localStore.saveState(selectedFile, getWorkspaceData());
       notify("Saved to " + selectedFile);
       fetchFiles();
     } catch (err) {
@@ -246,55 +248,61 @@ export default function FlowSaveLoadPanel() {
     }
   };
 
-  const load = async (file) => {
+  function restoreWorkspace(data, filename) {
+    const machineNodes = syncDeviceNodes(data.nodes, data.machines);
+    const allNodes = syncDeviceNodes(machineNodes, data.iot, true);
+    const balancerIds = [];
+    for (const node of allNodes) {
+      if (node.type === "LBNode") {
+        balancerIds.push(node.id);
+      }
+    }
+
+    stopSimulationWorker();
+    setIsRunning(false);
+    setShowSidebar(false);
+    setBatchRunResults([]);
+    setNodes(allNodes);
+    setEdges(data.edges);
+    setMachines(data.machines);
+    setIot(data.iot);
+    setWorkspaces(data.workspaces ?? []);
+    setLoadBalancers(balancerIds);
+    setWorkloadFileName(data.workloadFileName ?? "");
+    setWorkloadTableData(data.workloadTableData ?? []);
+    setWorkloadFileUploaded(data.workloadFileUploaded ?? false);
+    setProfilingFileName(data.profilingFileName ?? "");
+    setProfilingTableData(data.profilingTableData ?? []);
+    setProfilingFileUploaded(data.profilingFileUploaded ?? false);
+    setConfigFileName(data.configFileName ?? "");
+    setConfigFileUploaded(data.configFileUploaded ?? false);
+    setMachineConfig(data.machineConfig || []);
+    setTaskTypes(data.taskTypes ?? []);
+    setScenarioRows(data.scenarioRows ?? []);
+    setPolicyRecipes(data.policyRecipes);
+    setSchedulingMode(normalizeSchedulingMode(data.schedulingMode));
+    setBatchIntervalSeconds(normalizeBatchIntervalSeconds(data.batchIntervalSeconds));
+    setPolicyAlias(data.policyAlias ?? "FCFS");
+    if (data.deadlinePolicy === "continue") {
+      setDeadlinePolicy("continue");
+    } else {
+      setDeadlinePolicy("drop");
+    }
+    setSimulationSeed(data.simulationSeed ?? "");
+    setSimulationRunCount(data.simulationRunCount ?? 1);
+    setSimulationSeeds(data.simulationSeeds ?? [data.simulationSeed ?? ""]);
+    restoreTaskColorMemory(data.iot, data.colorMemory);
+    setSelectedFile(filename);
+    setNewFileName("");
+  }
+
+  const load = async (filename) => {
     try {
-      const data = await localStore.loadState(file);
-      if (!data) return notify("No data found.", true);
-      const loadedRecipes = loadPolicyRecipes(data);
-
-      const loadedMachines = data.machines || [];
-      const loadedIots = data.iot || [];
-      const otherNodes = (data.nodes || []).filter(
-        (n) =>
-          n.type !== "machineNode" &&
-          n.type !== "iotNode" &&
-          n.type !== "userNode",
-      );
-      const machinesArr = loadedMachines.map((m) => ({
-        id: `${m.id}`,
-        type: "machineNode",
-        position: m.position || { x: 0, y: 0 },
-        data: m,
-      }));
-      const iotArr = loadedIots.map((i) => ({
-        id: `${i.id}`,
-        type: i.properties?.user ? "userNode" : "iotNode",
-        position: i.position || { x: 0, y: 0 },
-        data: i,
-      }));
-
-      setMachineConfig(data.machineConfig || []);
-      setTaskTypes(data.taskTypes || []);
-      setScenarioRows(data.scenarioRows || []);
-      setPolicyRecipes(loadedRecipes);
-      if (data.policyAlias) setPolicyAlias(data.policyAlias);
-      setDeadlinePolicy(
-        data.deadlinePolicy === "continue" ? "continue" : "drop",
-      );
-      setSimulationSeed(data.simulationSeed ?? "");
-      setSimulationRunCount(data.simulationRunCount ?? 1);
-      setSimulationSeeds(
-        data.simulationSeeds ?? [data.simulationSeed ?? ""],
-      );
-      setBatchRunResults([]);
-      setNodes([...otherNodes, ...machinesArr, ...iotArr]);
-      setEdges(data.edges || []);
-      setMachines(loadedMachines);
-      setIot(loadedIots);
-      restoreTaskColorMemory(loadedIots, data.colorMemory || {});
-      setSelectedFile(file);
-      notify("Loaded " + file);
-      setIsRunning(false);
+      const saved = await localStore.loadState(filename);
+      if (!saved) {
+        return notify("No data found.", true);
+      }
+      restoreWorkspace(validateWorkspace(saved), filename);
       fitWorkspace();
       closePanel();
     } catch (err) {
@@ -315,121 +323,48 @@ export default function FlowSaveLoadPanel() {
     }
   };
 
-  const triggerDownload = (filename, data) => {
-    const blob = new Blob([JSON.stringify(data, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+  const exportWorkspace = async () => {
+    const filename = workspaceBaseName(newFileName.trim() || selectedFile) + ".zip";
+    setExporting(true);
+    try {
+      const archive = await createWorkspaceArchive(getWorkspaceData());
+      downloadBlob(archive, filename);
+      notify("Exported " + filename);
+    } catch (err) {
+      notify("Export failed: " + err.message, true);
+    } finally {
+      setExporting(false);
+    }
   };
 
-  const exportWorkspace = () => {
-    const filename =
-      (newFileName.trim() || selectedFile || "workspace").replace(
-        /\.json$/,
-        "",
-      ) + ".json";
-    triggerDownload(filename, {
-      nodes,
-      edges,
-      machines,
-      iot,
-      taskTypes,
-      scenarioRows,
-      machineConfig,
-      policyAlias,
-      policyRecipes,
-      deadlinePolicy,
-      simulationSeed,
-      simulationRunCount,
-      simulationSeeds,
-      colorMemory: getPersistedTaskColorMemory(iot),
-    });
-    notify("Exported " + filename);
-  };
-
-  const handleFileSelect = (e) => {
-    const file = e.target.files[0];
-    if (!file || !file.name.endsWith(".json")) {
-      notify("Only .json files allowed", true);
+  const importWorkspace = async (file) => {
+    if (!file || importing) {
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const data = JSON.parse(event.target.result);
-        if (data.machines && data.iot && data.edges) {
-          const loadedRecipes = loadPolicyRecipes(data);
-          const otherNodes =
-            data.nodes?.filter(
-              (n) =>
-                n.type !== "machineNode" &&
-                n.type !== "iotNode" &&
-                n.type !== "userNode",
-            ) || [];
-          const machineNodes = data.machines.map((m) => ({
-            id: `machine-${m.id}`,
-            type: "machineNode",
-            position: m.position || { x: 0, y: 0 },
-            data: m,
-          }));
-          const iotNodes = data.iot.map((i) => ({
-            id: `iot-${i.id}`,
-            type: i.properties?.user ? "userNode" : "iotNode",
-            position: i.position || { x: 0, y: 0 },
-            data: i,
-          }));
-          setNodes([...otherNodes, ...machineNodes, ...iotNodes]);
-          setEdges(data.edges);
-          setMachines(data.machines);
-          setIot(data.iot);
-          setPolicyRecipes(loadedRecipes);
-          if (data.taskTypes) setTaskTypes(data.taskTypes);
-          if (data.scenarioRows) setScenarioRows(data.scenarioRows);
-          if (data.machineConfig) setMachineConfig(data.machineConfig);
-          if (data.policyAlias) setPolicyAlias(data.policyAlias);
-          setDeadlinePolicy(
-            data.deadlinePolicy === "continue" ? "continue" : "drop",
-          );
-          setSimulationSeed(data.simulationSeed ?? "");
-          setSimulationRunCount(data.simulationRunCount ?? 1);
-          setSimulationSeeds(
-            data.simulationSeeds ?? [data.simulationSeed ?? ""],
-          );
-          setBatchRunResults([]);
-          const importedColorMemory = {
-            ...getDerivedTaskColorMemory(data.iot),
-            ...normalizeTaskColorMemory(data.colorMemory || {}),
-          };
-          restoreTaskColorMemory(data.iot, importedColorMemory);
-          await localStore.saveAs(file.name, {
-            ...data,
-            policyRecipes: loadedRecipes,
-            colorMemory: importedColorMemory,
-          });
-          notify("Imported and saved!");
-          fetchFiles();
-          setActiveSection("open");
-        } else {
-          notify("Invalid file format.", true);
-        }
-      } catch (err) {
-        notify("Error parsing file: " + err.message, true);
-      }
-    };
-    reader.readAsText(file);
+    setImporting(true);
+    try {
+      const data = await readWorkspaceFile(file);
+      await localStore.saveAs(file.name, data);
+      restoreWorkspace(data, file.name);
+      await fetchFiles();
+      setActiveSection("open");
+      notify("Imported " + file.name);
+    } catch (err) {
+      notify("Import failed: " + err.message, true);
+    } finally {
+      setImporting(false);
+    }
   };
 
-  const handleDrop = (e) => {
-    e.preventDefault();
-    const file = e.dataTransfer.files[0];
-    if (!file) return;
-    const fakeEvent = { target: { files: [file] } };
-    handleFileSelect(fakeEvent);
+  const handleFileSelect = (event) => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    importWorkspace(file);
+  };
+
+  const handleDrop = (event) => {
+    event.preventDefault();
+    importWorkspace(event.dataTransfer.files[0]);
   };
 
   const handleClearWorkspace = () => {
@@ -437,22 +372,7 @@ export default function FlowSaveLoadPanel() {
       setConfirmClear(true);
       return;
     }
-    setNodes([]);
-    setPolicyRecipes([]);
-    setEdges([]);
-    setMachines([]);
-    setIot([]);
-    setTaskTypes([]);
-    setScenarioRows([]);
-    setMachineConfig([]);
-    setSimulationSeed("");
-    setSimulationRunCount(1);
-    setSimulationSeeds([""]);
-    setBatchRunResults([]);
-    Object.keys(colorMemory).forEach((key) => delete colorMemory[key]);
-    window.dispatchEvent(new Event("taskColorChanged"));
-    setSelectedFile("");
-    setNewFileName("");
+    restoreWorkspace({ nodes: [], edges: [], machines: [], iot: [], policyRecipes: [] }, "");
     setConfirmClear(false);
     closePanel();
   };
@@ -575,13 +495,6 @@ export default function FlowSaveLoadPanel() {
             >
               <MdSave size={15} /> Save
             </button>
-            {status && (
-              <div
-                className={`bs-status ${status.error ? "bs-status-error" : "bs-status-ok"}`}
-              >
-                {status.msg}
-              </div>
-            )}
           </div>
         );
 
@@ -606,13 +519,6 @@ export default function FlowSaveLoadPanel() {
             <button className="bs-action-btn bs-btn-primary" onClick={saveAs}>
               <MdSaveAs size={15} /> Save As
             </button>
-            {status && (
-              <div
-                className={`bs-status ${status.error ? "bs-status-error" : "bs-status-ok"}`}
-              >
-                {status.msg}
-              </div>
-            )}
           </div>
         );
 
@@ -621,20 +527,23 @@ export default function FlowSaveLoadPanel() {
           <div className="bs-content-inner">
             <h2 className="bs-content-title">Import</h2>
             <p className="bs-content-subtitle">
-              Load a simulation from a JSON file on your computer.
+              Open a workspace ZIP to restore the simulation and its policies. Older JSON workspaces also open here.
             </p>
             <input
               ref={fileInputRef}
               type="file"
-              accept=".json"
+              accept=".zip,.json"
+              disabled={importing}
               style={{ display: "none" }}
               onChange={handleFileSelect}
             />
             <button
               className="bs-action-btn bs-btn-primary"
               onClick={() => fileInputRef.current.click()}
+              disabled={importing}
             >
               <MdUploadFile size={15} /> Choose File
+              {importing && " (importing…)"}
             </button>
             <div
               className="bs-drop-zone"
@@ -643,15 +552,8 @@ export default function FlowSaveLoadPanel() {
               onClick={() => fileInputRef.current.click()}
             >
               <MdUploadFile size={28} className="bs-drop-icon" />
-              <span>Or drag and drop a .json file here</span>
+              <span>Or drop a .zip or .json file here</span>
             </div>
-            {status && (
-              <div
-                className={`bs-status ${status.error ? "bs-status-error" : "bs-status-ok"}`}
-              >
-                {status.msg}
-              </div>
-            )}
           </div>
         );
 
@@ -660,31 +562,25 @@ export default function FlowSaveLoadPanel() {
           <div className="bs-content-inner">
             <h2 className="bs-content-title">Export</h2>
             <p className="bs-content-subtitle">
-              Download the current workspace as a JSON file to share or back up.
+              Download the workspace and its JavaScript policy files together in one ZIP.
             </p>
-            <label className="bs-label">Filename (optional)</label>
+            <label className="bs-label" htmlFor="workspace-export-name">Filename (optional)</label>
             <input
+              id="workspace-export-name"
               className="bs-input"
               type="text"
-              placeholder={
-                selectedFile ? selectedFile.replace(/\.json$/, "") : "workspace"
-              }
+              placeholder={workspaceBaseName(selectedFile)}
               value={newFileName}
               onChange={(e) => setNewFileName(e.target.value)}
             />
             <button
               className="bs-action-btn bs-btn-primary"
               onClick={exportWorkspace}
+              disabled={exporting}
             >
-              <MdDownload size={15} /> Download JSON
+              <MdDownload size={15} /> Download ZIP
+              {exporting && " (preparing…)"}
             </button>
-            {status && (
-              <div
-                className={`bs-status ${status.error ? "bs-status-error" : "bs-status-ok"}`}
-              >
-                {status.msg}
-              </div>
-            )}
           </div>
         );
 
@@ -692,6 +588,11 @@ export default function FlowSaveLoadPanel() {
         return null;
     }
   };
+
+  let statusClassName = "bs-content-inner bs-status bs-status-ok";
+  if (status?.error) {
+    statusClassName = "bs-content-inner bs-status bs-status-error";
+  }
 
   // ── Render ────────────────────────────────────────────────────────────────
 
@@ -736,7 +637,14 @@ export default function FlowSaveLoadPanel() {
             </div>
 
             {/* Content area */}
-            <div className="bs-content">{renderContent()}</div>
+            <div className="bs-content">
+              {renderContent()}
+              {status && (
+                <div role="status" className={statusClassName}>
+                  {status.msg}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
