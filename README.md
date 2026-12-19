@@ -1,5 +1,7 @@
 # E2C
 
+Architecture diagrams: [docs/architecture.md](docs/architecture.md)
+
 View our simulation at:
 
 [E2C Simulation](https://hpcclab.github.io/e2c/#/e2c)
